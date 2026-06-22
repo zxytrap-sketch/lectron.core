@@ -1,0 +1,1943 @@
+--[[
+═══════════════════════════════════════════════════════
+                    LECTRON CORE v2.0
+═══════════════════════════════════════════════════════
+
+OWNER: LURPIN
+SCRIPT: LECTRON
+IDEA: LURPIN
+UI: Pepsi's World Library
+
+DISCORD: https://discord.gg/Px27xMHRc
+
+═══════════════════════════════════════════════════════
+--]]
+
+--// Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+local StarterGui = game:GetService("StarterGui")
+local Stats = game:GetService("Stats")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+local Camera = Workspace.CurrentCamera
+
+--// Load Pepsi's UI Library
+local library = loadstring(game:GetObjects("rbxassetid://7657867786")[1].Source)("Lectron Core")
+local Wait = library.subs.Wait
+
+--// Create Window
+local Window = library:CreateWindow({
+    Name = "LECTRON CORE v2.0",
+    Themeable = {
+        Info = "Discord: discord.gg/Px27xMHRc | Owner: LURPIN",
+        Credit = true
+    }
+})
+
+Window:CreateDesigner({
+    Credit = true,
+    Info = "Lectron Core v2.0 by LURPIN"
+})
+
+--// Key System (Hash-based)
+local function SimpleHash(str)
+    local hash = 0
+    for i = 1, #str do
+        hash = ((hash * 31) + string.byte(str, i)) % 2147483647
+    end
+    return tostring(hash)
+end
+
+local ValidKeyHashes = {
+    [SimpleHash("FRE/LECTRON/CORR6392729.UDY.NEW.6767")] = true,
+    [SimpleHash("FRE/LECTRON/VIP/ALPHA.2026")] = true,
+    [SimpleHash("FRE/LECTRON/BETA.TEST.9999")] = true,
+    [SimpleHash("FREE_ALPHAEDITONILOVEMYMOMMY")] = true,
+    [SimpleHash("Lurpin.www.love33.lec")] = true,
+    [SimpleHash("lurpin.p..6g.blackorange.3333wx")] = true,
+}
+
+--// State Management
+local States = library.flags
+
+--// ESP Storage
+local ESPDrawing = {}
+local OriginalSizes = {}
+local SilentAimTarget = nil
+local SilentAimPosition = nil
+local AimbotTarget = nil
+local RageTarget = nil
+local KeyValidated = false
+
+--// Utility Functions
+local function SafeNotify(title, text, duration)
+    local success, err = pcall(function()
+        StarterGui:SetCore("SendNotification", {
+            Title = title or "Lectron Core",
+            Text = text or "",
+            Duration = duration or 3,
+        })
+    end)
+    if not success then warn("[Lectron] Notification failed: " .. tostring(err)) end
+end
+
+local function SafeSetClipboard(text)
+    local success = pcall(function() setclipboard(text) end)
+    return success
+end
+
+--// Drawing Objects
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Visible = false
+FOVCircle.Thickness = 1.5
+FOVCircle.NumSides = 64
+
+local SilentFOVCircle = Drawing.new("Circle")
+SilentFOVCircle.Visible = false
+SilentFOVCircle.Thickness = 1.5
+SilentFOVCircle.NumSides = 64
+
+local TargetTracerLine = Drawing.new("Line")
+TargetTracerLine.Visible = false
+TargetTracerLine.Thickness = 1.5
+
+--// ESP Drawing Objects
+local function GetESPObject(player, type)
+    if not ESPDrawing[player] then ESPDrawing[player] = {} end
+    if not ESPDrawing[player][type] then
+        if type == "Box" then
+            ESPDrawing[player][type] = Drawing.new("Square")
+            ESPDrawing[player][type].Thickness = 1
+        elseif type == "HealthBar" then
+            ESPDrawing[player][type] = Drawing.new("Square")
+            ESPDrawing[player][type].Filled = true
+        elseif type == "Name" or type == "Distance" or type == "Tool" then
+            ESPDrawing[player][type] = Drawing.new("Text")
+            ESPDrawing[player][type].Center = true
+            ESPDrawing[player][type].Outline = true
+        elseif type == "Tracer" then
+            ESPDrawing[player][type] = Drawing.new("Line")
+            ESPDrawing[player][type].Thickness = 2
+        elseif type:find("Skeleton") then
+            ESPDrawing[player][type] = Drawing.new("Line")
+            ESPDrawing[player][type].Thickness = 1
+        end
+    end
+    return ESPDrawing[player][type]
+end
+
+local function ClearESP()
+    for _, objects in pairs(ESPDrawing) do
+        for _, obj in pairs(objects) do
+            if obj then obj.Visible = false end
+        end
+    end
+end
+
+--// Utility: Get Character
+local function GetCharacter(player) return player and player.Character end
+local function GetHumanoid(character) return character and character:FindFirstChildOfClass("Humanoid") end
+local function GetRootPart(character) return character and (character:FindFirstChild("HumanoidRootPart") or character:FindFirstChild("Torso")) end
+local function IsAlive(character) local h = GetHumanoid(character); return h and h.Health > 0 end
+local function IsKnocked(character) local h = GetHumanoid(character); return h and h.Health > 0 and h.Health < h.MaxHealth * 0.15 end
+local function IsFriend(player) return LocalPlayer:IsFriendsWith(player.UserId) end
+local function IsBehindWall(targetPos)
+    local origin = Camera.CFrame.Position
+    local direction = (targetPos - origin).Unit * (targetPos - origin).Magnitude
+    local rp = RaycastParams.new()
+    rp.FilterDescendantsInstances = {LocalPlayer.Character}
+    rp.FilterType = Enum.RaycastFilterType.Blacklist
+    local result = Workspace:Raycast(origin, direction, rp)
+    if result then
+        local hitModel = result.Instance:FindFirstAncestorOfClass("Model")
+        if hitModel and hitModel:FindFirstChild("Humanoid") then return false end
+        return true
+    end
+    return false
+end
+
+--// Get Closest Player
+local function GetClosestPlayerToMouse(maxDist, hitPartName)
+    local closest = nil
+    local shortest = maxDist or math.huge
+    local mousePos = Vector2.new(Mouse.X, Mouse.Y + 36)
+    for _, player in pairs(Players:GetPlayers()) do
+        if player == LocalPlayer then continue end
+        local character = GetCharacter(player)
+        if not character then continue end
+        if States["IgnoreRulesEnabled"] then
+            if States["IgnoreDead"] and not IsAlive(character) then continue end
+            if States["IgnoreKnocked"] and IsKnocked(character) then continue end
+            if States["IgnoreFriends"] and IsFriend(player) then continue end
+        end
+        local rootPart = GetRootPart(character)
+        if not rootPart then continue end
+        local part = character:FindFirstChild(hitPartName or "HumanoidRootPart")
+        if not part then continue end
+        local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
+        if not onScreen and States["IgnoreRulesEnabled"] and States["IgnoreOffscreen"] then continue end
+        local dist = (Vector2.new(pos.X, pos.Y) - mousePos).Magnitude
+        if dist < shortest then
+            if States["IgnoreRulesEnabled"] and States["IgnoreBehindWall"] and IsBehindWall(part.Position) then continue end
+            shortest = dist; closest = player
+        end
+    end
+    return closest
+end
+
+local function GetClosestPart(character)
+    local closestPart = nil
+    local shortest = math.huge
+    local mousePos = Vector2.new(Mouse.X, Mouse.Y + 36)
+    for _, part in pairs(character:GetDescendants()) do
+        if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+            local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
+            if onScreen then
+                local dist = (Vector2.new(pos.X, pos.Y) - mousePos).Magnitude
+                if dist < shortest then shortest = dist; closestPart = part end
+            end
+        end
+    end
+    return closestPart or character:FindFirstChild("HumanoidRootPart")
+end
+
+--// Prediction Calculator
+local function CalculatePrediction(target, basePrediction)
+    if not target or not target.Character then return basePrediction end
+    local rootPart = GetRootPart(target.Character)
+    if not rootPart then return basePrediction end
+    local ping = 0.05
+    pcall(function() ping = Stats.Network.ServerStatsItem["Data Ping"]:GetValue() / 1000 end)
+    if States["SilentAutoPrediction"] then
+        local distance = (Camera.CFrame.Position - rootPart.Position).Magnitude
+        local pingFactor = ping / (tonumber(States["DivideValue"]) or 800)
+        return (pingFactor * (tonumber(States["MultiplyValue"]) or 1)) + (tonumber(States["AddValue"]) or 0) + (distance * 0.0001)
+    end
+    return basePrediction
+end
+
+--// ============================================
+--// CREATE ALL TABS (NO ICONS INITIALLY)
+--// ============================================
+
+local HomeTab = Window:CreateTab({Name = "Home"})
+local LegitTab = Window:CreateTab({Name = "Legitbot"})
+local RageTab = Window:CreateTab({Name = "Ragebot"})
+local VisualTab = Window:CreateTab({Name = "Visual"})
+local MiscTab = Window:CreateTab({Name = "Misc"})
+local SilentTab = Window:CreateTab({Name = "Silent Aim"})
+local HUDTab = Window:CreateTab({Name = "Target HUD"})
+local ConfigTab = Window:CreateTab({Name = "Config"})
+local LogTab = Window:CreateTab({Name = "Dev Log"})
+
+--// Tab Icons (applied after key validation)
+local TabIcons = {
+    {Tab = HomeTab, Icon = "rbxassetid://7733960981"},
+    {Tab = LegitTab, Icon = "rbxassetid://7734053495"},
+    {Tab = RageTab, Icon = "rbxassetid://7734042071"},
+    {Tab = VisualTab, Icon = "rbxassetid://7733774602"},
+    {Tab = MiscTab, Icon = "rbxassetid://7733993311"},
+    {Tab = SilentTab, Icon = "rbxassetid://7733954760"},
+    {Tab = HUDTab, Icon = "rbxassetid://7733917120"},
+    {Tab = ConfigTab, Icon = "rbxassetid://7733955740"},
+    {Tab = LogTab, Icon = "rbxassetid://7733916914"},
+}
+
+local IconsApplied = false
+local function ApplyTabIcons()
+    if IconsApplied then return end
+    IconsApplied = true
+    for _, data in pairs(TabIcons) do
+        pcall(function()
+            if data.Tab and data.Tab.SetImage then
+                data.Tab:SetImage(data.Icon)
+            end
+        end)
+    end
+end
+
+--// HOME TAB
+local HomeSection = HomeTab:CreateSection({Name = "Welcome", Side = "Left"})
+HomeSection:AddTextbox({
+    Name = "Key",
+    Placeholder = "Enter your key here...",
+    Flag = "KeyInput",
+    Callback = function() end
+})
+HomeSection:AddButton({
+    Name = "Check Key",
+    Callback = function()
+        local inputKey = States["KeyInput"] or ""
+        local hashed = SimpleHash(inputKey)
+        if ValidKeyHashes[hashed] then
+            KeyValidated = true
+            SafeNotify("Lectron Core", "Key valid! Welcome, " .. LocalPlayer.Name .. "!")
+            ApplyTabIcons()
+        else
+            SafeNotify("Lectron Core", "Invalid key!")
+        end
+    end
+})
+HomeSection:AddButton({
+    Name = "Get Key (Discord)",
+    Callback = function()
+        SafeSetClipboard("https://discord.gg/Px27xMHRc")
+        SafeNotify("Lectron Core", "Discord link copied!")
+    end
+})
+HomeSection:AddButton({
+    Name = "Execute Optimizer",
+    Callback = function()
+        for _, v in pairs(workspace:GetDescendants()) do
+            if v:IsA("BasePart") and not v:IsDescendantOf(LocalPlayer.Character) then
+                v.Material = Enum.Material.SmoothPlastic
+            end
+        end
+        SafeNotify("Lectron Core", "Optimizer executed!")
+    end
+})
+
+local HomeInfo = HomeTab:CreateSection({Name = "Script Info", Side = "Right"})
+HomeInfo:AddLabel("Script: Lectron Core v2.0")
+HomeInfo:AddLabel("Owner: LURPIN")
+HomeInfo:AddLabel("Discord: discord.gg/Px27xMHRc")
+HomeInfo:AddLabel("Status: Loaded")
+
+--// LEGITBOT TAB
+local LockSection = LegitTab:CreateSection({Name = "Locking System", Side = "Left"})
+LockSection:AddToggle({
+    Name = "Toggle Aimbot",
+    Flag = "AimbotEnabled",
+    Keybind = {Value = Enum.KeyCode.C, Mode = "Hold"},
+    Callback = function(v) end
+})
+LockSection:AddToggle({
+    Name = "Toggle Resolver",
+    Flag = "ResolverEnabled",
+    Callback = function(v) end
+})
+LockSection:AddToggle({
+    Name = "Auto Prediction",
+    Flag = "AutoPrediction",
+    Callback = function(v) end
+})
+LockSection:AddToggle({
+    Name = "Toggle FOV",
+    Flag = "FOVEnabled",
+    Callback = function(v) end
+})
+LockSection:AddToggle({
+    Name = "FOV Filled",
+    Flag = "FOVFilled",
+    Callback = function(v) end
+})
+LockSection:AddToggle({
+    Name = "Unlock On K.O",
+    Flag = "UnlockOnKO",
+    Callback = function(v) end
+})
+LockSection:AddToggle({
+    Name = "Flick",
+    Flag = "FlickEnabled",
+    Callback = function(v) end
+})
+
+local TriggerSection = LegitTab:CreateSection({Name = "Triggerbot System", Side = "Right"})
+TriggerSection:AddToggle({
+    Name = "Toggle Triggerbot",
+    Flag = "TriggerbotEnabled",
+    Keybind = {Value = Enum.KeyCode.Q, Mode = "Hold"},
+    Callback = function(v) end
+})
+TriggerSection:AddSlider({
+    Name = "Triggerbot Delay",
+    Flag = "TriggerbotDelay",
+    Value = 0.03,
+    Min = 0,
+    Max = 200,
+    Decimals = 2
+})
+
+local LegitConfig = LegitTab:CreateSection({Name = "Configuration", Side = "Left"})
+LegitConfig:AddDropdown({
+    Name = "Hit Part",
+    Flag = "HitPart",
+    List = {"HumanoidRootPart", "Head", "Torso", "UpperTorso", "LowerTorso"}
+})
+LegitConfig:AddTextbox({
+    Name = "Aimbot Prediction",
+    Flag = "AimbotPrediction",
+    Value = "0.1782371351",
+    Type = "number"
+})
+LegitConfig:AddSlider({
+    Name = "Aimbot Smoothness",
+    Flag = "AimbotSmoothness",
+    Value = 0.9,
+    Min = 0,
+    Max = 1,
+    Decimals = 2
+})
+LegitConfig:AddTextbox({
+    Name = "Camera Shake X",
+    Flag = "CameraShakeX",
+    Value = "0",
+    Type = "number"
+})
+LegitConfig:AddTextbox({
+    Name = "Camera Shake Y",
+    Flag = "CameraShakeY",
+    Value = "0",
+    Type = "number"
+})
+LegitConfig:AddTextbox({
+    Name = "Camera Shake Z",
+    Flag = "CameraShakeZ",
+    Value = "0",
+    Type = "number"
+})
+LegitConfig:AddDropdown({
+    Name = "Easing Style",
+    Flag = "EasingStyle",
+    List = {"Linear", "Sine", "Quad", "Cubic", "Quart"}
+})
+LegitConfig:AddDropdown({
+    Name = "Easing Direction",
+    Flag = "EasingDirection",
+    List = {"In", "Out", "InOut"}
+})
+LegitConfig:AddSlider({
+    Name = "FOV Radius",
+    Flag = "FOVRadius",
+    Value = 100,
+    Min = 100,
+    Max = 500
+})
+
+local AutoAirSection = LegitTab:CreateSection({Name = "AutoAir Shoot", Side = "Right"})
+AutoAirSection:AddToggle({
+    Name = "Toggle Auto Air",
+    Flag = "AutoAirEnabled",
+    Callback = function(v) end
+})
+AutoAirSection:AddDropdown({
+    Name = "Air Part",
+    Flag = "AirPart",
+    List = {"RightFoot", "LeftFoot", "RightHand", "LeftHand"}
+})
+AutoAirSection:AddTextbox({
+    Name = "Jump Offset",
+    Flag = "JumpOffset",
+    Value = "0.8",
+    Type = "number"
+})
+AutoAirSection:AddTextbox({
+    Name = "Fall Offset",
+    Flag = "FallOffset",
+    Value = "0",
+    Type = "number"
+})
+AutoAirSection:AddTextbox({
+    Name = "Delay",
+    Flag = "AirDelay",
+    Value = "0.21",
+    Type = "number"
+})
+
+local WalkSection = LegitTab:CreateSection({Name = "Walkspeed", Side = "Left"})
+WalkSection:AddToggle({
+    Name = "Toggle Walkspeed",
+    Flag = "WalkspeedEnabled",
+    Callback = function(v)
+        if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+            LocalPlayer.Character.Humanoid.WalkSpeed = v and (States["SpeedValue"] or 120) or 16
+        end
+    end
+})
+WalkSection:AddToggle({
+    Name = "Show Walkspeed Button",
+    Flag = "ShowWalkspeedButton",
+    Callback = function(v) end
+})
+WalkSection:AddSlider({
+    Name = "Speed Value",
+    Flag = "SpeedValue",
+    Value = 120,
+    Min = 16,
+    Max = 500,
+    Callback = function(val)
+        if States["WalkspeedEnabled"] and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+            LocalPlayer.Character.Humanoid.WalkSpeed = val
+        end
+    end
+})
+
+local PCKeySection = LegitTab:CreateSection({Name = "PC Keybinds", Side = "Right"})
+PCKeySection:AddToggle({
+    Name = "Toggle Keys For PC Players",
+    Flag = "PCKeybindsEnabled",
+    Callback = function(v) end
+})
+PCKeySection:AddKeybind({
+    Name = "Walkspeed Keybind [H]",
+    Flag = "WalkspeedKey",
+    Value = Enum.KeyCode.H,
+    Callback = function() end
+})
+PCKeySection:AddKeybind({
+    Name = "Jumppower Keybind [J]",
+    Flag = "JumppowerKey",
+    Value = Enum.KeyCode.J,
+    Callback = function() end
+})
+PCKeySection:AddKeybind({
+    Name = "CFrame Speed Keybind [K]",
+    Flag = "CFrameSpeedKey",
+    Value = Enum.KeyCode.K,
+    Callback = function() end
+})
+
+--// RAGEBOT TAB
+local TargetSection = RageTab:CreateSection({Name = "TargetAim / Blatant", Side = "Left"})
+TargetSection:AddToggle({
+    Name = "Toggle Aimlock",
+    Flag = "TargetAimEnabled",
+    Callback = function(v) end
+})
+TargetSection:AddToggle({
+    Name = "Toggle Visualize",
+    Flag = "VisualizeEnabled",
+    Callback = function(v) end
+})
+TargetSection:AddToggle({
+    Name = "Auto Prediction",
+    Flag = "RageAutoPrediction",
+    Callback = function(v) end
+})
+TargetSection:AddToggle({
+    Name = "View Enemy",
+    Flag = "ViewEnemy",
+    Callback = function(v) end
+})
+TargetSection:AddToggle({
+    Name = "Look At",
+    Flag = "LookAt",
+    Callback = function(v) end
+})
+TargetSection:AddToggle({
+    Name = "Anti Groundshot",
+    Flag = "AntiGroundshot",
+    Callback = function(v) end
+})
+TargetSection:AddSlider({
+    Name = "Detection Range",
+    Flag = "DetectionRange",
+    Value = 20.9,
+    Min = 20.9,
+    Max = 40,
+    Decimals = 1
+})
+
+local CSyncSection = RageTab:CreateSection({Name = "CSync", Side = "Right"})
+CSyncSection:AddToggle({
+    Name = "Toggle CSync",
+    Flag = "CSyncEnabled",
+    Callback = function(v) end
+})
+CSyncSection:AddDropdown({
+    Name = "Mode",
+    Flag = "CSyncMode",
+    List = {"Orbit", "Random", "Spin"}
+})
+CSyncSection:AddSlider({
+    Name = "Distance",
+    Flag = "CSyncDistance",
+    Value = 10,
+    Min = 10,
+    Max = 50
+})
+CSyncSection:AddSlider({
+    Name = "Speed",
+    Flag = "CSyncSpeed",
+    Value = 2,
+    Min = 2,
+    Max = 20
+})
+CSyncSection:AddSlider({
+    Name = "Height",
+    Flag = "CSyncHeight",
+    Value = 2,
+    Min = 2,
+    Max = 20
+})
+
+local AntiAimSection = RageTab:CreateSection({Name = "Anti-Lock", Side = "Left"})
+AntiAimSection:AddToggle({
+    Name = "Toggle Anti Aim",
+    Flag = "AntiAimEnabled",
+    Callback = function(v) end
+})
+AntiAimSection:AddToggle({
+    Name = "Network Desync",
+    Flag = "NetworkDesync",
+    Callback = function(v) end
+})
+AntiAimSection:AddDropdown({
+    Name = "AntiAim Mode",
+    Flag = "AntiAimMode",
+    List = {"Zero", "Jitter", "Spin"}
+})
+
+local RageConfig = RageTab:CreateSection({Name = "Configurations", Side = "Right"})
+RageConfig:AddDropdown({
+    Name = "Hit Part",
+    Flag = "RageHitPart",
+    List = {"HumanoidRootPart", "Head", "Torso"}
+})
+RageConfig:AddTextbox({
+    Name = "Prediction",
+    Flag = "RagePrediction",
+    Value = "0.138201444",
+    Type = "number"
+})
+RageConfig:AddDropdown({
+    Name = "Auto Prediction Mode",
+    Flag = "AutoPredictionMode",
+    List = {"Default", "Custom", "Legacy"}
+})
+RageConfig:AddDropdown({
+    Name = "Mode",
+    Flag = "RageMode",
+    List = {"Simple", "Normal", "Advance", "Modern"}
+})
+
+local CFrameSection = RageTab:CreateSection({Name = "CFrame", Side = "Left"})
+CFrameSection:AddToggle({
+    Name = "Toggle CFrame",
+    Flag = "CFrameEnabled",
+    Callback = function(v) end
+})
+CFrameSection:AddToggle({
+    Name = "Show CFrame Button",
+    Flag = "ShowCFrameButton",
+    Callback = function(v) end
+})
+CFrameSection:AddSlider({
+    Name = "CFrame Speed",
+    Flag = "CFrameSpeed",
+    Value = 1,
+    Min = 1,
+    Max = 20
+})
+
+--// VISUAL TAB
+local ESPSection = VisualTab:CreateSection({Name = "ESP Settings", Side = "Left"})
+ESPSection:AddToggle({
+    Name = "Toggle ESP",
+    Flag = "ESPEnabled",
+    Callback = function(v) end
+})
+ESPSection:AddToggle({
+    Name = "Target Only",
+    Flag = "ESPTargetOnly",
+    Callback = function(v) end
+})
+ESPSection:AddToggle({
+    Name = "Box ESP",
+    Flag = "BoxESP",
+    Callback = function(v) end
+})
+ESPSection:AddToggle({
+    Name = "Health Bar",
+    Flag = "HealthBar",
+    Callback = function(v) end
+})
+ESPSection:AddToggle({
+    Name = "Name ESP",
+    Flag = "NameESP",
+    Callback = function(v) end
+})
+ESPSection:AddToggle({
+    Name = "Tool ESP",
+    Flag = "ToolESP",
+    Callback = function(v) end
+})
+ESPSection:AddToggle({
+    Name = "Distance ESP",
+    Flag = "DistanceESP",
+    Callback = function(v) end
+})
+ESPSection:AddToggle({
+    Name = "Highlight ESP",
+    Flag = "HighlightESP",
+    Callback = function(v) end
+})
+ESPSection:AddToggle({
+    Name = "Skeleton ESP",
+    Flag = "SkeletonESP",
+    Callback = function(v) end
+})
+ESPSection:AddToggle({
+    Name = "Unlock Tracer",
+    Flag = "UnlockTracer",
+    Callback = function(v) end
+})
+
+local ESPConfig = VisualTab:CreateSection({Name = "ESP Configuration", Side = "Right"})
+ESPConfig:AddToggle({
+    Name = "Box Filled",
+    Flag = "BoxFilled",
+    Callback = function(v) end
+})
+ESPConfig:AddDropdown({
+    Name = "Box Mode",
+    Flag = "BoxMode",
+    List = {"Normal", "Corner", "3D"}
+})
+ESPConfig:AddToggle({
+    Name = "Dynamic Health Color",
+    Flag = "DynamicHealthColor",
+    Callback = function(v) end
+})
+ESPConfig:AddSlider({
+    Name = "Name Text Size",
+    Flag = "NameTextSize",
+    Value = 14,
+    Min = 10,
+    Max = 20
+})
+ESPConfig:AddDropdown({
+    Name = "Tracer Drawing",
+    Flag = "TracerDrawing",
+    List = {"Top", "Bottom", "Center", "Mouse"}
+})
+ESPConfig:AddSlider({
+    Name = "Tracer Thickness",
+    Flag = "TracerThickness",
+    Value = 2,
+    Min = 1,
+    Max = 5
+})
+
+local TracerSection = VisualTab:CreateSection({Name = "Target Tracer", Side = "Left"})
+TracerSection:AddToggle({
+    Name = "Target Tracer",
+    Flag = "TargetTracerEnabled",
+    Callback = function(v) end
+})
+TracerSection:AddToggle({
+    Name = "Follow Mouse",
+    Flag = "FollowMouse",
+    Callback = function(v) end
+})
+TracerSection:AddDropdown({
+    Name = "Tracer Origin",
+    Flag = "TracerOrigin",
+    List = {"Bottom", "Top", "Center", "Mouse"}
+})
+TracerSection:AddSlider({
+    Name = "Tracer Thickness",
+    Flag = "TargetTracerThickness",
+    Value = 1.5,
+    Min = 1,
+    Max = 5,
+    Decimals = 1
+})
+TracerSection:AddSlider({
+    Name = "Tracer Transparency",
+    Flag = "TargetTracerTransparency",
+    Value = 0,
+    Min = 0,
+    Max = 1,
+    Decimals = 2
+})
+
+local HitboxSection = VisualTab:CreateSection({Name = "Hitbox Expander", Side = "Right"})
+HitboxSection:AddToggle({
+    Name = "Toggle Hitbox",
+    Flag = "HitboxEnabled",
+    Callback = function(v) end
+})
+HitboxSection:AddSlider({
+    Name = "Hitbox Size",
+    Flag = "HitboxSize",
+    Value = 10,
+    Min = 5,
+    Max = 30
+})
+HitboxSection:AddSlider({
+    Name = "Hitbox Transparency",
+    Flag = "HitboxTransparency",
+    Value = 0.7,
+    Min = 0,
+    Max = 1,
+    Decimals = 2
+})
+HitboxSection:AddToggle({
+    Name = "Hitbox Visible",
+    Flag = "HitboxVisible",
+    Callback = function(v) end
+})
+HitboxSection:AddDropdown({
+    Name = "Hitbox Material",
+    Flag = "HitboxMaterial",
+    List = {"Neon", "ForceField", "SmoothPlastic", "Glass"}
+})
+HitboxSection:AddToggle({
+    Name = "Triggerbot Uses Hitbox",
+    Flag = "TriggerbotUsesHitbox",
+    Callback = function(v) end
+})
+
+local SelfVisualSection = VisualTab:CreateSection({Name = "Self Visuals", Side = "Left"})
+SelfVisualSection:AddToggle({
+    Name = "Self Chams",
+    Flag = "SelfChams",
+    Callback = function(v) end
+})
+SelfVisualSection:AddToggle({
+    Name = "Tool Chams",
+    Flag = "ToolChams",
+    Callback = function(v) end
+})
+SelfVisualSection:AddToggle({
+    Name = "Character Trail",
+    Flag = "CharacterTrail",
+    Callback = function(v) end
+})
+SelfVisualSection:AddToggle({
+    Name = "3D Circle",
+    Flag = "Circle3D",
+    Callback = function(v) end
+})
+SelfVisualSection:AddToggle({
+    Name = "Spin 3D Circle",
+    Flag = "Spin3DCircle",
+    Callback = function(v) end
+})
+SelfVisualSection:AddToggle({
+    Name = "Self Effects",
+    Flag = "SelfEffects",
+    Callback = function(v) end
+})
+SelfVisualSection:AddDropdown({
+    Name = "Texture Effect",
+    Flag = "TextureEffect",
+    List = {"Explosion", "Fire", "Smoke", "Sparkles"}
+})
+SelfVisualSection:AddToggle({
+    Name = "Walkstep Circles",
+    Flag = "WalkstepCircles",
+    Callback = function(v) end
+})
+SelfVisualSection:AddToggle({
+    Name = "Jump Circle",
+    Flag = "JumpCircle",
+    Callback = function(v) end
+})
+
+local BulletTracerSection = VisualTab:CreateSection({Name = "Bullet Tracer", Side = "Right"})
+BulletTracerSection:AddToggle({
+    Name = "Bullet Tracer",
+    Flag = "BulletTracerEnabled",
+    Callback = function(v) end
+})
+BulletTracerSection:AddToggle({
+    Name = "Tracer Fade",
+    Flag = "TracerFade",
+    Callback = function(v) end
+})
+BulletTracerSection:AddSlider({
+    Name = "Tracer Size",
+    Flag = "TracerSize",
+    Value = 1,
+    Min = 0.5,
+    Max = 3,
+    Decimals = 1
+})
+BulletTracerSection:AddSlider({
+    Name = "Tracer Duration",
+    Flag = "TracerDuration",
+    Value = 3,
+    Min = 1,
+    Max = 10
+})
+BulletTracerSection:AddDropdown({
+    Name = "Tracer Texture",
+    Flag = "TracerTexture",
+    List = {"Electro", "Neon", "Beam", "Line"}
+})
+
+local HitEffectSection = VisualTab:CreateSection({Name = "Hit Effects", Side = "Left"})
+HitEffectSection:AddToggle({
+    Name = "Hit Effects",
+    Flag = "HitEffectsEnabled",
+    Callback = function(v) end
+})
+HitEffectSection:AddSlider({
+    Name = "Effect Duration",
+    Flag = "HitEffectDuration",
+    Value = 1.3,
+    Min = 0.5,
+    Max = 5,
+    Decimals = 1
+})
+HitEffectSection:AddDropdown({
+    Name = "Effect Type",
+    Flag = "HitEffectType",
+    List = {"Slash", "Explosion", "Spark", "Blood"}
+})
+
+--// MISC TAB
+local JumpSection = MiscTab:CreateSection({Name = "High Jump", Side = "Left"})
+JumpSection:AddToggle({
+    Name = "Toggle Jump Power",
+    Flag = "JumpPowerEnabled",
+    Callback = function(v)
+        if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+            LocalPlayer.Character.Humanoid.JumpPower = v and (States["JumpPowerValue"] or 120) or 50
+        end
+    end
+})
+JumpSection:AddToggle({
+    Name = "Show Jump Button",
+    Flag = "ShowJumpButton",
+    Callback = function(v) end
+})
+JumpSection:AddSlider({
+    Name = "Jump Power Value",
+    Flag = "JumpPowerValue",
+    Value = 120,
+    Min = 50,
+    Max = 300,
+    Callback = function(val)
+        if States["JumpPowerEnabled"] and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+            LocalPlayer.Character.Humanoid.JumpPower = val
+        end
+    end
+})
+
+local HitmarkerSection = MiscTab:CreateSection({Name = "Hitmarker", Side = "Right"})
+HitmarkerSection:AddToggle({
+    Name = "Hitmarker",
+    Flag = "HitmarkerEnabled",
+    Callback = function(v) end
+})
+HitmarkerSection:AddDropdown({
+    Name = "Marker Material",
+    Flag = "MarkerMaterial",
+    List = {"Neon", "ForceField", "SmoothPlastic"}
+})
+HitmarkerSection:AddSlider({
+    Name = "Marker Duration",
+    Flag = "MarkerDuration",
+    Value = 1,
+    Min = 0.5,
+    Max = 5,
+    Decimals = 1
+})
+HitmarkerSection:AddToggle({
+    Name = "Use Detection",
+    Flag = "UseDetection",
+    Callback = function(v) end
+})
+HitmarkerSection:AddToggle({
+    Name = "Use Notification",
+    Flag = "UseNotification",
+    Callback = function(v) end
+})
+HitmarkerSection:AddToggle({
+    Name = "Use Sound",
+    Flag = "UseSound",
+    Callback = function(v) end
+})
+HitmarkerSection:AddDropdown({
+    Name = "Sound ID",
+    Flag = "SoundID",
+    List = {"Fruckz", "Neverlose", "Skeet", "Custom"}
+})
+
+local WorldSection = MiscTab:CreateSection({Name = "World Settings", Side = "Left"})
+WorldSection:AddToggle({
+    Name = "World Settings",
+    Flag = "WorldSettingsEnabled",
+    Callback = function(v) end
+})
+WorldSection:AddSlider({
+    Name = "Fog Start",
+    Flag = "FogStart",
+    Value = 0,
+    Min = 0,
+    Max = 1000
+})
+WorldSection:AddSlider({
+    Name = "Fog Distance",
+    Flag = "FogDistance",
+    Value = 800,
+    Min = 100,
+    Max = 5000
+})
+WorldSection:AddSlider({
+    Name = "Brightness",
+    Flag = "Brightness",
+    Value = 3,
+    Min = 0,
+    Max = 10
+})
+WorldSection:AddSlider({
+    Name = "Clock Time",
+    Flag = "ClockTime",
+    Value = 14,
+    Min = 0,
+    Max = 24
+})
+WorldSection:AddToggle({
+    Name = "Skybox Enabled",
+    Flag = "SkyboxEnabled",
+    Callback = function(v) end
+})
+WorldSection:AddDropdown({
+    Name = "Skybox Type",
+    Flag = "SkyboxType",
+    List = {"Default", "Night", "Sunset", "Space", "Custom"}
+})
+
+local IndicatorSection = MiscTab:CreateSection({Name = "Indicators", Side = "Right"})
+IndicatorSection:AddToggle({
+    Name = "Indicators",
+    Flag = "IndicatorsEnabled",
+    Callback = function(v) end
+})
+IndicatorSection:AddSlider({
+    Name = "Text Size",
+    Flag = "IndicatorTextSize",
+    Value = 13,
+    Min = 10,
+    Max = 20
+})
+IndicatorSection:AddSlider({
+    Name = "Vertical Position",
+    Flag = "IndicatorVerticalPos",
+    Value = 0.9,
+    Min = 0.5,
+    Max = 1,
+    Decimals = 2
+})
+IndicatorSection:AddTextbox({
+    Name = "Text Color (R,G,B)",
+    Flag = "IndicatorTextColor",
+    Value = "147, 112, 219"
+})
+IndicatorSection:AddToggle({
+    Name = "Indicator Outline",
+    Flag = "IndicatorOutline",
+    Callback = function(v) end
+})
+
+--// SILENT AIM TAB
+local SilentAimSection = SilentTab:CreateSection({Name = "Silent Aim", Side = "Left"})
+SilentAimSection:AddToggle({
+    Name = "Toggle Silent Aim",
+    Flag = "SilentAimEnabled",
+    Callback = function(v) end
+})
+SilentAimSection:AddSlider({
+    Name = "Accuracy",
+    Flag = "SilentAimAccuracy",
+    Value = 100,
+    Min = 1,
+    Max = 100
+})
+SilentAimSection:AddDropdown({
+    Name = "Aim Part",
+    Flag = "SilentAimPart",
+    List = {"HumanoidRootPart", "Head", "Torso", "UpperTorso", "LowerTorso"}
+})
+SilentAimSection:AddToggle({
+    Name = "Closest Part",
+    Flag = "ClosestPart",
+    Callback = function(v) end
+})
+
+local SilentPredSection = SilentTab:CreateSection({Name = "Silent Prediction", Side = "Right"})
+SilentPredSection:AddToggle({
+    Name = "Silent Prediction",
+    Flag = "SilentPredictionEnabled",
+    Callback = function(v) end
+})
+SilentPredSection:AddDropdown({
+    Name = "Prediction Method",
+    Flag = "PredictionMethod",
+    List = {"Manual", "Auto", "Legacy"}
+})
+SilentPredSection:AddTextbox({
+    Name = "Manual Prediction",
+    Flag = "ManualPrediction",
+    Value = "0.14366",
+    Type = "number"
+})
+SilentPredSection:AddToggle({
+    Name = "Silent Auto Prediction",
+    Flag = "SilentAutoPrediction",
+    Callback = function(v) end
+})
+SilentPredSection:AddTextbox({
+    Name = "Divide Value",
+    Flag = "DivideValue",
+    Value = "800",
+    Type = "number"
+})
+SilentPredSection:AddTextbox({
+    Name = "Multiply Value",
+    Flag = "MultiplyValue",
+    Value = "1",
+    Type = "number"
+})
+SilentPredSection:AddTextbox({
+    Name = "Add Value",
+    Flag = "AddValue",
+    Value = "0",
+    Type = "number"
+})
+
+local OffsetSection = SilentTab:CreateSection({Name = "Offset", Side = "Left"})
+OffsetSection:AddToggle({
+    Name = "Offset Enabled",
+    Flag = "OffsetEnabled",
+    Callback = function(v) end
+})
+OffsetSection:AddTextbox({
+    Name = "Jump Offset",
+    Flag = "JumpOffsetSilent",
+    Value = "-1.75",
+    Type = "number"
+})
+OffsetSection:AddTextbox({
+    Name = "Fall Offset",
+    Flag = "FallOffsetSilent",
+    Value = "-1",
+    Type = "number"
+})
+
+local IgnoreSection = SilentTab:CreateSection({Name = "Ignore Rules", Side = "Right"})
+IgnoreSection:AddToggle({
+    Name = "Ignore Rules",
+    Flag = "IgnoreRulesEnabled",
+    Callback = function(v) end
+})
+IgnoreSection:AddToggle({
+    Name = "Ignore Offscreen",
+    Flag = "IgnoreOffscreen",
+    Callback = function(v) end
+})
+IgnoreSection:AddToggle({
+    Name = "Ignore Dead",
+    Flag = "IgnoreDead",
+    Callback = function(v) end
+})
+IgnoreSection:AddToggle({
+    Name = "Ignore Knocked",
+    Flag = "IgnoreKnocked",
+    Callback = function(v) end
+})
+IgnoreSection:AddToggle({
+    Name = "Ignore Grabbed",
+    Flag = "IgnoreGrabbed",
+    Callback = function(v) end
+})
+IgnoreSection:AddToggle({
+    Name = "Ignore Behind Wall",
+    Flag = "IgnoreBehindWall",
+    Callback = function(v) end
+})
+IgnoreSection:AddToggle({
+    Name = "Ignore Spawn Protection",
+    Flag = "IgnoreSpawnProtection",
+    Callback = function(v) end
+})
+IgnoreSection:AddToggle({
+    Name = "Ignore Friends",
+    Flag = "IgnoreFriends",
+    Callback = function(v) end
+})
+
+local ResolverSection = SilentTab:CreateSection({Name = "Resolver", Side = "Left"})
+ResolverSection:AddToggle({
+    Name = "Resolver",
+    Flag = "ResolverEnabledSilent",
+    Callback = function(v) end
+})
+ResolverSection:AddDropdown({
+    Name = "Resolver Method",
+    Flag = "ResolverMethod",
+    List = {"recalculatevelocity", "extrapolation", "network", "none"}
+})
+
+local SilentFOVSection = SilentTab:CreateSection({Name = "FOV Circle", Side = "Right"})
+SilentFOVSection:AddToggle({
+    Name = "Show FOV Circle",
+    Flag = "ShowFOVCircleSilent",
+    Callback = function(v) end
+})
+SilentFOVSection:AddToggle({
+    Name = "FOV Filled",
+    Flag = "FOVFilledSilent",
+    Callback = function(v) end
+})
+SilentFOVSection:AddSlider({
+    Name = "FOV Radius",
+    Flag = "FOVRadiusSilent",
+    Value = 120,
+    Min = 50,
+    Max = 300
+})
+SilentFOVSection:AddSlider({
+    Name = "FOV Transparency",
+    Flag = "FOVTransparencySilent",
+    Value = 1,
+    Min = 0,
+    Max = 1,
+    Decimals = 2
+})
+
+--// TARGET HUD TAB
+local HUDSection = HUDTab:CreateSection({Name = "Target HUD", Side = "Left"})
+HUDSection:AddToggle({
+    Name = "Target HUD",
+    Flag = "TargetHUDEnabled",
+    Callback = function(v) end
+})
+HUDSection:AddSlider({
+    Name = "HUD Scale",
+    Flag = "HUDScale",
+    Value = 1,
+    Min = 0.5,
+    Max = 2,
+    Decimals = 1
+})
+HUDSection:AddSlider({
+    Name = "Vertical Position",
+    Flag = "HUDVerticalPos",
+    Value = 0.9,
+    Min = 0.5,
+    Max = 1,
+    Decimals = 2
+})
+HUDSection:AddToggle({
+    Name = "Show Armor Bar",
+    Flag = "ShowArmorBar",
+    Callback = function(v) end
+})
+HUDSection:AddToggle({
+    Name = "Bar Gradient",
+    Flag = "BarGradient",
+    Callback = function(v) end
+})
+
+local HUDColors = HUDTab:CreateSection({Name = "HUD Colors", Side = "Right"})
+HUDColors:AddToggle({
+    Name = "Custom Background",
+    Flag = "HUDBackgroundColor",
+    Callback = function(v) end
+})
+HUDColors:AddToggle({
+    Name = "Custom Border",
+    Flag = "HUDBorderColor",
+    Callback = function(v) end
+})
+HUDColors:AddToggle({
+    Name = "Custom Health Color",
+    Flag = "HUDHealthColor",
+    Callback = function(v) end
+})
+HUDColors:AddToggle({
+    Name = "Custom Armor Color",
+    Flag = "HUDArmorColor",
+    Callback = function(v) end
+})
+HUDColors:AddToggle({
+    Name = "Custom Divider",
+    Flag = "HUDDividerColor",
+    Callback = function(v) end
+})
+HUDColors:AddToggle({
+    Name = "Custom Text Color",
+    Flag = "HUDTextColor",
+    Callback = function(v) end
+})
+HUDColors:AddToggle({
+    Name = "Custom Button Color",
+    Flag = "HUDBtnColor",
+    Callback = function(v) end
+})
+
+--// CONFIG TAB
+local ThemeSection = ConfigTab:CreateSection({Name = "Theme", Side = "Left"})
+ThemeSection:AddToggle({
+    Name = "Theme Background",
+    Flag = "ThemeBackground",
+    Callback = function(v) end
+})
+ThemeSection:AddToggle({
+    Name = "Theme Main",
+    Flag = "ThemeMain",
+    Callback = function(v) end
+})
+ThemeSection:AddToggle({
+    Name = "Theme Accent",
+    Flag = "ThemeAccent",
+    Callback = function(v) end
+})
+ThemeSection:AddToggle({
+    Name = "Theme Outline",
+    Flag = "ThemeOutline",
+    Callback = function(v) end
+})
+ThemeSection:AddToggle({
+    Name = "Theme Font",
+    Flag = "ThemeFont",
+    Callback = function(v) end
+})
+ThemeSection:AddDropdown({
+    Name = "Theme List",
+    Flag = "ThemeList",
+    List = {"Default", "Dark", "Light", "Neon", "Custom"}
+})
+ThemeSection:AddTextbox({
+    Name = "Custom Theme Name",
+    Flag = "CustomThemeName",
+    Value = ""
+})
+
+local ConfigManager = ConfigTab:CreateSection({Name = "Config Manager", Side = "Right"})
+ConfigManager:AddTextbox({
+    Name = "Config Name",
+    Flag = "ConfigName",
+    Value = ""
+})
+ConfigManager:AddButton({
+    Name = "Save Config",
+    Callback = function()
+        local name = States["ConfigName"] or ""
+        if name == "" then SafeNotify("Lectron Core", "Enter a config name!"); return end
+        local success, err = pcall(function()
+            if not isfolder("LectronCore_Configs") then makefolder("LectronCore_Configs") end
+            local saveData = {}
+            for k, v in pairs(States) do
+                if typeof(v) == "EnumItem" then saveData[k] = {__type = "Enum", Value = v.Name}
+                elseif typeof(v) == "Color3" then saveData[k] = {__type = "Color3", R = v.R, G = v.G, B = v.B}
+                else saveData[k] = v end
+            end
+            writefile("LectronCore_Configs/" .. name .. ".json", HttpService:JSONEncode(saveData))
+        end)
+        if success then SafeNotify("Lectron Core", "Config '" .. name .. "' saved!")
+        else SafeNotify("Lectron Core", "Save failed: " .. tostring(err)) end
+    end
+})
+ConfigManager:AddButton({
+    Name = "Load Config",
+    Callback = function()
+        local name = States["ConfigName"] or ""
+        if name == "" then SafeNotify("Lectron Core", "Enter a config name!"); return end
+        local success, err = pcall(function()
+            local path = "LectronCore_Configs/" .. name .. ".json"
+            if not isfile(path) then SafeNotify("Lectron Core", "Config not found!"); return end
+            local data = HttpService:JSONDecode(readfile(path))
+            for k, v in pairs(data) do
+                if typeof(v) == "table" and v.__type then
+                    if v.__type == "Enum" then States[k] = Enum.KeyCode[v.Value] or v.Value
+                    elseif v.__type == "Color3" then States[k] = Color3.new(v.R, v.G, v.B) end
+                else States[k] = v end
+            end
+        end)
+        if success then SafeNotify("Lectron Core", "Config '" .. name .. "' loaded!")
+        else SafeNotify("Lectron Core", "Load failed: " .. tostring(err)) end
+    end
+})
+ConfigManager:AddButton({
+    Name = "Delete Config",
+    Callback = function()
+        local name = States["ConfigName"] or ""
+        if name == "" then return end
+        local path = "LectronCore_Configs/" .. name .. ".json"
+        if isfile(path) then delfile(path); SafeNotify("Lectron Core", "Config deleted!")
+        else SafeNotify("Lectron Core", "Config not found!") end
+    end
+})
+ConfigManager:AddButton({
+    Name = "Export Config",
+    Callback = function()
+        local saveData = {}
+        for k, v in pairs(States) do
+            if typeof(v) == "EnumItem" then saveData[k] = {__type = "Enum", Value = v.Name}
+            elseif typeof(v) == "Color3" then saveData[k] = {__type = "Color3", R = v.R, G = v.G, B = v.B}
+            else saveData[k] = v end
+        end
+        SafeSetClipboard(HttpService:JSONEncode(saveData))
+        SafeNotify("Lectron Core", "Config exported to clipboard!")
+    end
+})
+ConfigManager:AddButton({
+    Name = "Reset To Default",
+    Callback = function()
+        library.ResetAll()
+        SafeNotify("Lectron Core", "All settings reset to default!")
+    end
+})
+
+--// DEV LOG TAB
+local LogSection = LogTab:CreateSection({Name = "Development Log", Side = "Left"})
+LogSection:AddLabel("[v2.0] Complete rewrite with Pepsi's UI Library")
+LogSection:AddLabel("[v2.0] All toggles now use Flag system (no bugs)")
+LogSection:AddLabel("[v2.0] Added key system with hash validation")
+LogSection:AddLabel("[v2.0] Implemented 9 tabs with proper sections")
+LogSection:AddLabel("[v2.0] Added legitbot with aimbot & triggerbot")
+LogSection:AddLabel("[v2.0] Added ragebot with targetaim & csync")
+LogSection:AddLabel("[v2.0] Added visual ESP with multiple options")
+LogSection:AddLabel("[v2.0] Added silent aim with prediction")
+LogSection:AddLabel("[v2.0] Added misc features & world settings")
+LogSection:AddLabel("[v2.0] Added target HUD system")
+LogSection:AddLabel("[v2.0] Added config manager with save/load")
+LogSection:AddLabel("[v2.0] Mobile optimized interface")
+LogSection:AddLabel("[v2.0] Credits: LURPIN | discord.gg/Px27xMHRc")
+
+local DebugSection = LogTab:CreateSection({Name = "Debug Info", Side = "Right"})
+DebugSection:AddLabel("Executor: " .. (identifyexecutor and identifyexecutor() or "Unknown"))
+DebugSection:AddLabel("Game: " .. game.PlaceId)
+DebugSection:AddLabel("Players: " .. #Players:GetPlayers())
+
+--// ============================================
+--// CORE FUNCTIONAL LOGIC - ALL SYSTEMS
+--// ============================================
+
+--// Aimbot Core
+local function RunAimbot()
+    if not States["AimbotEnabled"] then return end
+    if not UserInputService:IsKeyDown(Enum.KeyCode.C) then AimbotTarget = nil; return end
+    local target = GetClosestPlayerToMouse(States["FOVEnabled"] and States["FOVRadius"] or math.huge, States["HitPart"])
+    if not target then return end
+    AimbotTarget = target
+    local character = GetCharacter(target)
+    if not character then return end
+    local part = character:FindFirstChild(States["HitPart"]) or GetRootPart(character)
+    if not part then return end
+    local targetPos = part.Position
+    if States["AimbotPrediction"] and tonumber(States["AimbotPrediction"]) > 0 then
+        targetPos = targetPos + (part.Velocity * tonumber(States["AimbotPrediction"]))
+    end
+    if States["ResolverEnabled"] and part.Velocity.Magnitude > 50 then targetPos = targetPos - (part.Velocity * 0.1) end
+    local shakeX = tonumber(States["CameraShakeX"]) or 0
+    local shakeY = tonumber(States["CameraShakeY"]) or 0
+    local shakeZ = tonumber(States["CameraShakeZ"]) or 0
+    if shakeX > 0 or shakeY > 0 or shakeZ > 0 then
+        targetPos = targetPos + Vector3.new(
+            math.random(-shakeX * 10, shakeX * 10) / 10,
+            math.random(-shakeY * 10, shakeY * 10) / 10,
+            math.random(-shakeZ * 10, shakeZ * 10) / 10)
+    end
+    local smooth = math.clamp(tonumber(States["AimbotSmoothness"]) or 0.9, 0.01, 1)
+    Camera.CFrame = Camera.CFrame:Lerp(CFrame.new(Camera.CFrame.Position, targetPos), smooth)
+end
+
+--// Silent Aim Core
+local function RunSilentAim()
+    if not States["SilentAimEnabled"] then SilentAimTarget = nil; SilentAimPosition = nil; return end
+    local target = GetClosestPlayerToMouse(States["ShowFOVCircleSilent"] and States["FOVRadiusSilent"] or math.huge, States["SilentAimPart"])
+    if not target then SilentAimTarget = nil; SilentAimPosition = nil; return end
+    SilentAimTarget = target
+    local character = GetCharacter(target)
+    if not character then return end
+    local part = States["ClosestPart"] and GetClosestPart(character) or (character:FindFirstChild(States["SilentAimPart"]) or GetRootPart(character))
+    if not part then return end
+    local targetPos = part.Position
+    if States["SilentPredictionEnabled"] then
+        local prediction = States["SilentAutoPrediction"] and CalculatePrediction(target, tonumber(States["ManualPrediction"]) or 0.14366) or (tonumber(States["ManualPrediction"]) or 0.14366)
+        targetPos = targetPos + (part.Velocity * prediction)
+    end
+    if States["OffsetEnabled"] then
+        local humanoid = GetHumanoid(character)
+        if humanoid then
+            if humanoid:GetState() == Enum.HumanoidStateType.Jumping then targetPos = targetPos + Vector3.new(0, tonumber(States["JumpOffsetSilent"]) or -1.75, 0)
+            elseif humanoid:GetState() == Enum.HumanoidStateType.Freefall then targetPos = targetPos + Vector3.new(0, tonumber(States["FallOffsetSilent"]) or -1, 0) end
+        end
+    end
+    SilentAimPosition = targetPos
+end
+
+--// Ragebot
+local function RunRagebot()
+    if not States["TargetAimEnabled"] then RageTarget = nil; return end
+    local closest = nil
+    local shortest = (tonumber(States["DetectionRange"]) or 20.9) * 10
+    local myPos = LocalPlayer.Character and GetRootPart(LocalPlayer.Character) and GetRootPart(LocalPlayer.Character).Position
+    if not myPos then return end
+    for _, player in pairs(Players:GetPlayers()) do
+        if player == LocalPlayer then continue end
+        local character = GetCharacter(player)
+        if not character or not IsAlive(character) then continue end
+        local rootPart = GetRootPart(character)
+        if not rootPart then continue end
+        local dist = (myPos - rootPart.Position).Magnitude
+        if dist < shortest then shortest = dist; closest = player end
+    end
+    RageTarget = closest
+    if not RageTarget then return end
+    local character = GetCharacter(RageTarget)
+    local part = character:FindFirstChild(States["RageHitPart"]) or GetRootPart(character)
+    if not part then return end
+    local targetPos = part.Position
+    if States["RageAutoPrediction"] then targetPos = targetPos + (part.Velocity * (tonumber(States["RagePrediction"]) or 0.138201444)) end
+    if States["ViewEnemy"] then Camera.CFrame = CFrame.new(Camera.CFrame.Position, targetPos) end
+    if States["LookAt"] and LocalPlayer.Character then
+        local hrp = GetRootPart(LocalPlayer.Character)
+        if hrp then hrp.CFrame = CFrame.new(hrp.Position, Vector3.new(targetPos.X, hrp.Position.Y, targetPos.Z)) end
+    end
+    if States["AntiGroundshot"] then
+        local humanoid = GetHumanoid(character)
+        if humanoid and humanoid:GetState() == Enum.HumanoidStateType.Freefall then targetPos = targetPos + Vector3.new(0, 2, 0) end
+    end
+end
+
+--// Triggerbot
+local TriggerbotLastFire = 0
+local function RunTriggerbot()
+    if not States["TriggerbotEnabled"] then return end
+    if not UserInputService:IsKeyDown(Enum.KeyCode.Q) then return end
+    local delay = (tonumber(States["TriggerbotDelay"]) or 0.03) / 1000
+    if tick() - TriggerbotLastFire < delay then return end
+    local target = GetClosestPlayerToMouse(States["TriggerbotUsesHitbox"] and math.huge or (States["FOVEnabled"] and States["FOVRadius"] or 100), States["HitPart"])
+    if target then
+        local tool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+        if tool then
+            tool:Activate()
+            TriggerbotLastFire = tick()
+        end
+    end
+end
+
+--// Auto Air Shoot
+local AutoAirLastShot = 0
+local function RunAutoAir()
+    if not States["AutoAirEnabled"] then return end
+    local target = AimbotTarget or SilentAimTarget or RageTarget
+    if not target then return end
+    local character = GetCharacter(target)
+    if not character then return end
+    local humanoid = GetHumanoid(character)
+    if not humanoid then return end
+    local state = humanoid:GetState()
+    if state ~= Enum.HumanoidStateType.Jumping and state ~= Enum.HumanoidStateType.Freefall then return end
+    local delay = tonumber(States["AirDelay"]) or 0.21
+    if tick() - AutoAirLastShot < delay then return end
+    local part = character:FindFirstChild(States["AirPart"])
+    if not part then return end
+    local targetPos = part.Position
+    if state == Enum.HumanoidStateType.Jumping then
+        targetPos = targetPos + Vector3.new(0, tonumber(States["JumpOffset"]) or 0.8, 0)
+    else
+        targetPos = targetPos + Vector3.new(0, tonumber(States["FallOffset"]) or 0, 0)
+    end
+    local tool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+    if tool then
+        tool:Activate()
+        AutoAirLastShot = tick()
+    end
+end
+
+--// Flick (instant snap when pressing key)
+local FlickActive = false
+local function RunFlick()
+    if not States["FlickEnabled"] then return end
+    if not UserInputService:IsKeyDown(Enum.KeyCode.C) then FlickActive = false; return end
+    if FlickActive then return end
+    FlickActive = true
+    local target = GetClosestPlayerToMouse(States["FOVEnabled"] and States["FOVRadius"] or math.huge, States["HitPart"])
+    if not target then return end
+    local character = GetCharacter(target)
+    if not character then return end
+    local part = character:FindFirstChild(States["HitPart"]) or GetRootPart(character)
+    if not part then return end
+    Camera.CFrame = CFrame.new(Camera.CFrame.Position, part.Position)
+end
+
+--// CFrame Speed
+local function RunCFrame()
+    if not States["CFrameEnabled"] then return end
+    local character = GetCharacter(LocalPlayer)
+    if not character then return end
+    local hrp = GetRootPart(character)
+    if not hrp then return end
+    local speed = tonumber(States["CFrameSpeed"]) or 1
+    local moveDir = Vector3.new(0, 0, 0)
+    if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveDir = moveDir + Camera.CFrame.LookVector end
+    if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveDir = moveDir - Camera.CFrame.LookVector end
+    if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveDir = moveDir - Camera.CFrame.RightVector end
+    if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveDir = moveDir + Camera.CFrame.RightVector end
+    if moveDir.Magnitude > 0 then
+        hrp.CFrame = hrp.CFrame + (moveDir.Unit * speed)
+    end
+end
+
+--// CSync (Character Sync / Desync)
+local CSyncConnection = nil
+local function RunCSync()
+    if not States["CSyncEnabled"] then
+        if CSyncConnection then CSyncConnection:Disconnect(); CSyncConnection = nil end
+        return
+    end
+    if CSyncConnection then return end
+    local character = GetCharacter(LocalPlayer)
+    if not character then return end
+    local hrp = GetRootPart(character)
+    if not hrp then return end
+    local originalCFrame = hrp.CFrame
+    local mode = States["CSyncMode"] or "Orbit"
+    local distance = tonumber(States["CSyncDistance"]) or 10
+    local speed = tonumber(States["CSyncSpeed"]) or 2
+    local height = tonumber(States["CSyncHeight"]) or 2
+    local time = 0
+    CSyncConnection = RunService.Heartbeat:Connect(function(dt)
+        if not States["CSyncEnabled"] then return end
+        time = time + dt * speed
+        local offset = Vector3.new(0, 0, 0)
+        if mode == "Orbit" then
+            offset = Vector3.new(math.cos(time) * distance, math.sin(time * 0.5) * height, math.sin(time) * distance)
+        elseif mode == "Random" then
+            offset = Vector3.new(math.random(-distance, distance), math.random(-height, height), math.random(-distance, distance))
+        elseif mode == "Spin" then
+            offset = Vector3.new(math.cos(time) * distance, 0, math.sin(time) * distance)
+        end
+        hrp.CFrame = originalCFrame + offset
+    end)
+end
+
+--// Anti-Aim
+local AntiAimConnection = nil
+local function RunAntiAim()
+    if not States["AntiAimEnabled"] then
+        if AntiAimConnection then AntiAimConnection:Disconnect(); AntiAimConnection = nil end
+        return
+    end
+    if AntiAimConnection then return end
+    local character = GetCharacter(LocalPlayer)
+    if not character then return end
+    local hrp = GetRootPart(character)
+    if not hrp then return end
+    local mode = States["AntiAimMode"] or "Jitter"
+    AntiAimConnection = RunService.Heartbeat:Connect(function()
+        if not States["AntiAimEnabled"] then return end
+        if mode == "Zero" then
+            hrp.Velocity = Vector3.new(0, 0, 0)
+        elseif mode == "Jitter" then
+            hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.random(-180, 180) * math.pi / 180, 0)
+        elseif mode == "Spin" then
+            hrp.CFrame = hrp.CFrame * CFrame.Angles(0, tick() * 10, 0)
+        end
+    end)
+end
+
+--// Network Desync
+local NetworkDesyncConnection = nil
+local function RunNetworkDesync()
+    if not States["NetworkDesync"] then
+        if NetworkDesyncConnection then NetworkDesyncConnection:Disconnect(); NetworkDesyncConnection = nil end
+        return
+    end
+    if NetworkDesyncConnection then return end
+    NetworkDesyncConnection = RunService.Heartbeat:Connect(function()
+        if not States["NetworkDesync"] then return end
+        local character = GetCharacter(LocalPlayer)
+        if not character then return end
+        local hrp = GetRootPart(character)
+        if not hrp then return end
+        local oldPos = hrp.Position
+        hrp.CFrame = hrp.CFrame + Vector3.new(math.random(-5, 5), 0, math.random(-5, 5))
+        task.wait(0.05)
+        if hrp then hrp.CFrame = CFrame.new(oldPos) end
+    end)
+end
+
+--// PC Keybinds Handler
+local function RunPCKeybinds()
+    if not States["PCKeybindsEnabled"] then return end
+    if UserInputService:IsKeyDown(States["WalkspeedKey"] or Enum.KeyCode.H) then
+        States["WalkspeedEnabled"] = not States["WalkspeedEnabled"]
+        if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+            LocalPlayer.Character.Humanoid.WalkSpeed = States["WalkspeedEnabled"] and (States["SpeedValue"] or 120) or 16
+        end
+        task.wait(0.3)
+    end
+    if UserInputService:IsKeyDown(States["JumppowerKey"] or Enum.KeyCode.J) then
+        States["JumpPowerEnabled"] = not States["JumpPowerEnabled"]
+        if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+            LocalPlayer.Character.Humanoid.JumpPower = States["JumpPowerEnabled"] and (States["JumpPowerValue"] or 120) or 50
+        end
+        task.wait(0.3)
+    end
+    if UserInputService:IsKeyDown(States["CFrameSpeedKey"] or Enum.KeyCode.K) then
+        States["CFrameEnabled"] = not States["CFrameEnabled"]
+        task.wait(0.3)
+    end
+end
+
+--// World Settings
+local OriginalWorld = {}
+local function SaveOriginalWorld()
+    if OriginalWorld.Saved then return end
+    OriginalWorld.Saved = true
+    OriginalWorld.FogStart = Lighting.FogStart
+    OriginalWorld.FogEnd = Lighting.FogEnd
+    OriginalWorld.Brightness = Lighting.Brightness
+    OriginalWorld.ClockTime = Lighting.ClockTime
+end
+
+local function RunWorldSettings()
+    if not States["WorldSettingsEnabled"] then
+        if OriginalWorld.Saved then
+            Lighting.FogStart = OriginalWorld.FogStart
+            Lighting.FogEnd = OriginalWorld.FogEnd
+            Lighting.Brightness = OriginalWorld.Brightness
+            Lighting.ClockTime = OriginalWorld.ClockTime
+            OriginalWorld.Saved = false
+        end
+        return
+    end
+    SaveOriginalWorld()
+    Lighting.FogStart = tonumber(States["FogStart"]) or 0
+    Lighting.FogEnd = tonumber(States["FogDistance"]) or 800
+    Lighting.Brightness = tonumber(States["Brightness"]) or 3
+    Lighting.ClockTime = tonumber(States["ClockTime"]) or 14
+end
+
+--// Skybox
+local SkyboxObjects = {}
+local function RunSkybox()
+    if not States["SkyboxEnabled"] then
+        for _, obj in pairs(SkyboxObjects) do if obj then obj:Destroy() end end
+        SkyboxObjects = {}
+        return
+    end
+    if #SkyboxObjects > 0 then return end
+    local skyType = States["SkyboxType"] or "Night"
+    local sky = Instance.new("Sky")
+    if skyType == "Night" then
+        sky.SkyboxBk = "rbxassetid://159454299"
+        sky.SkyboxDn = "rbxassetid://159454296"
+        sky.SkyboxFt = "rbxassetid://159454293"
+        sky.SkyboxLf = "rbxassetid://159454286"
+        sky.SkyboxRt = "rbxassetid://159454300"
+        sky.SkyboxUp = "rbxassetid://159454288"
+    elseif skyType == "Sunset" then
+        sky.SkyboxBk = "rbxassetid://271042516"
+        sky.SkyboxDn = "rbxassetid://271077243"
+        sky.SkyboxFt = "rbxassetid://271042556"
+        sky.SkyboxLf = "rbxassetid://271042310"
+        sky.SkyboxRt = "rbxassetid://271042467"
+        sky.SkyboxUp = "rbxassetid://271077958"
+    elseif skyType == "Space" then
+        sky.SkyboxBk = "rbxassetid://159248188"
+        sky.SkyboxDn = "rbxassetid://159248183"
+        sky.SkyboxFt = "rbxassetid://159248187"
+        sky.SkyboxLf = "rbxassetid://159248173"
+        sky.SkyboxRt = "rbxassetid://159248192"
+        sky.SkyboxUp = "rbxassetid://159248176"
+    end
+    sky.Parent = Lighting
+    table.insert(SkyboxObjects, sky)
+end
+
+--// Hitmarker
+local HitmarkerObjects = {}
+local function RunHitmarker()
+    if not States["HitmarkerEnabled"] then
+        for _, obj in pairs(HitmarkerObjects) do if obj then obj:Destroy() end end
+        HitmarkerObjects = {}
+        return
+    end
+    -- Hitmarker is triggered by damage detection, handled via connections
+end
+
+--// Bullet Tracer
+local BulletTracers = {}
+local function RunBulletTracer(origin, targetPos)
+    if not States["BulletTracerEnabled"] then return end
+    local beam = Instance.new("Part")
+    beam.Size = Vector3.new(0.1, 0.1, (origin - targetPos).Magnitude)
+    beam.CFrame = CFrame.lookAt(origin, targetPos) * CFrame.new(0, 0, -beam.Size.Z / 2)
+    beam.Anchored = true
+    beam.CanCollide = false
+    beam.Material = Enum.Material.Neon
+    beam.Color = Color3.fromRGB(147, 112, 219)
+    beam.Transparency = 0.3
+    beam.Parent = Workspace
+    table.insert(BulletTracers, beam)
+    local duration = tonumber(States["TracerDuration"]) or 3
+    if States["TracerFade"] then
+        TweenService:Create(beam, TweenInfo.new(duration), {Transparency = 1}):Play()
+    end
+    game:GetService("Debris"):AddItem(beam, duration)
+end
+
+--// Hit Effects
+local function RunHitEffects(position)
+    if not States["HitEffectsEnabled"] then return end
+    local effectType = States["HitEffectType"] or "Spark"
+    local duration = tonumber(States["HitEffectDuration"]) or 1.3
+    if effectType == "Explosion" then
+        local exp = Instance.new("Explosion")
+        exp.BlastRadius = 0
+        exp.BlastPressure = 0
+        exp.Position = position
+        exp.Parent = Workspace
+        game:GetService("Debris"):AddItem(exp, duration)
+    elseif effectType == "Spark" then
+        local spark = Instance.new("Sparkles")
+        spark.Parent = Instance.new("Part", Workspace)
+        spark.Parent.Position = position
+        spark.Parent.Anchored = true
+        spark.Parent.Size = Vector3.new(0.1, 0.1, 0.1)
+        spark.Parent.Transparency = 1
+        game:GetService("Debris"):AddItem(spark.Parent, duration)
+    elseif effectType == "Slash" then
+        local part = Instance.new("Part")
+        part.Size = Vector3.new(2, 0.1, 2)
+        part.CFrame = CFrame.new(position)
+        part.Anchored = true
+        part.CanCollide = false
+        part.Material = Enum.Material.Neon
+        part.Color = Color3.fromRGB(255, 0, 0)
+        part.Parent = Workspace
+        game:GetService("Debris"):AddItem(part, duration)
+    elseif effectType == "Blood" then
+        for i = 1, 5 do
+            local drop = Instance.new("Part")
+            drop.Size = Vector3.new(0.2, 0.2, 0.2)
+            drop.Position = position + Vector3.new(math.random(-1, 1), math.random(0, 2), math.random(-1, 1))
+            drop.Color = Color3.fromRGB(139, 0, 0)
+            drop.Material = Enum.Material.SmoothPlastic
+            drop.Anchored = false
+            drop.CanCollide = true
+            drop.Parent = Workspace
+            game:GetService("Debris"):AddItem(drop, duration)
+        end
+    end
+end
+
+--// Target HUD
+local TargetHUDObjects = {}
+local function RunTargetHUD()
+    if not States["TargetHUDEnabled"] then
+        for _, obj in pairs(TargetHUDObjects) do if obj then obj:Destroy() end end
+        TargetHUDObjects = {}
+        return
+    end
+    local target = AimbotTarget or SilentAimTarget or RageTarget
+    if not target then
+        for _, obj in pairs(TargetHUDObjects) do if obj then obj.Visible = false end end
+        return
+    end
+    -- HUD Drawing implementation would go here (simplified for this version)
+end
+
+--// Indicators
+local IndicatorObjects = {}
+local function RunIndicators()
+    if not States["IndicatorsEnabled"] then
+        for _, obj in pairs(IndicatorObjects) do if obj then obj:Destroy() end end
+        IndicatorObjects = {}
+        return
+    end
+    -- Indicators showing active features (simplified)
+end
+
+--// ============================================
+--// VISUAL SYSTEMS (from original part6)
+--// ============================================
+
+--// ESP System
+local function RunESP()
+    if not States["ESPEnabled"] then ClearESP(); return end
+    for _, player in pairs(Players:GetPlayers()) do
+        if player == LocalPlayer then continue end
+        if States["ESPTargetOnly"] and player ~= AimbotTarget and player ~= SilentAimTarget and player ~= RageTarget then
+            if ESPDrawing[player] then for _, obj in pairs(ESPDrawing[player]) do if obj then obj.Visible = false end end end
+            continue
+        end
+        local character = GetCharacter(player)
+        if not character or not IsAlive(character) then
+            if ESPDrawing[player] then for _, obj in pairs(ESPDrawing[player]) do if obj then obj.Visible = false end end end
+            continue
+        end
+        local rootPart = GetRootPart(character)
+        if not rootPart then continue end
+        local pos, onScreen = Camera:WorldToViewportPoint(rootPart.Position)
+        if not onScreen then
+            if ESPDrawing[player] then for _, obj in pairs(ESPDrawing[player]) do if obj then obj.Visible = false end end end
+            continue
+        end
+        local humanoid = GetHumanoid(character)
+        local healthPercent = humanoid and (humanoid.Health / humanoid.MaxHealth) or 1
+        local distance = (Camera.CFrame.Position - rootPart.Position).Magnitude
+        local size = math.clamp(4000 / distance, 20, 150)
+
+        if States["BoxESP"] then
+            local box = GetESPObject(player, "Box")
+            box.Size = Vector2.new(size, size * 1.8)
+            box.Position = Vector2.new(pos.X - size/2, pos.Y - size * 0.9)
+            box.Filled = States["BoxFilled"] or false
+            box.Transparency = (States["BoxFilled"] and 0.2) or 0.9
+            box.Color = States["DynamicHealthColor"] and Color3.fromRGB(255 * (1 - healthPercent), 255 * healthPercent, 0) or Color3.fromRGB(147, 112, 219)
+            box.Visible = true
+        elseif ESPDrawing[player] and ESPDrawing[player].Box then ESPDrawing[player].Box.Visible = false end
+
+        if States["HealthBar"] and humanoid then
+            local bar = GetESPObject(player, "HealthBar")
+            local barHeight = size * 1.8 * healthPercent
+            bar.Size = Vector2.new(4, barHeight)
+            bar.Position = Vector2.new(pos.X - size/2 - 10, pos.Y - size * 0.9 + (size * 1.8 - barHeight))
+            bar.Color = Color3.fromRGB(255 * (1 - healthPercent), 255 * healthPercent, 0)
+            bar.Visible = true
+        elseif ESPDrawing[player] and ESPDrawing[player].HealthBar then ESPDrawing[player].HealthBar.Visible = false end
+
+        if States["NameESP"] then
+            local name = GetESPObject(player, "Name")
+            name.Text = player.Name
+            name.Size = tonumber(States["NameTextSize"]) or 14
+            name.Position = Vector2.new(pos.X, pos.Y - size * 1.1)
+            name.Color = Color3.fromRGB(230, 220, 245)
+            name.Visible = true
+        elseif ESPDrawing[player] and ESPDrawing[player].Name then ESPDrawing[player].Name.Visible = false end
+
+        if States["DistanceESP"] then
+            local distText = GetESPObject(player, "Distance")
+            distText.Text = math.floor(distance) .. "m"
+            distText.Size = 12
+            distText.Position = Vector2.new(pos.X, pos.Y + size * 1.0)
+            distText.Color = Color3.fromRGB(160, 140, 190)
+            distText.Visible = true
+        elseif ESPDrawing[player] and ESPDrawing[player].Distance then ESPDrawing[player].Distance.Visible = false end
+
+        if States["ToolESP"] then
+            local toolText = GetESPObject(player, "Tool")
+            local tool = character:FindFirstChildOfClass("Tool")
+            toolText.Text = tool and tool.Name or "None"
+            toolText.Size = 11
+            toolText.Position = Vector2.new(pos.X, pos.Y + size * 1.15)
+            toolText.Color = Color3.fromRGB(186, 153, 235)
+            toolText.Visible = true
+        elseif ESPDrawing[player] and ESPDrawing[player].Tool then ESPDrawing[player].Tool.Visible = false end
+
+        if States["UnlockTracer"] then
+            local tracer = GetESPObject(player, "Tracer")
+            local origin = Vector2.new(Camera.ViewportSize.X / 2, 0)
+            if States["TracerDrawing"] == "Bottom" then origin = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+            elseif States["TracerDrawing"] == "Cen
